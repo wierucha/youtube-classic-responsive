@@ -1,0 +1,29 @@
+name: Bug report
+description: The layout looks wrong or stopped working
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What looks wrong?
+      description: What you see, and what you expected.
+    validations:
+      required: true
+  - type: textarea
+    id: screenshot
+    attributes:
+      label: Screenshot
+      description: Paste or drag a screenshot of the watch page.
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and userscript manager
+      placeholder: Firefox 130 + Tampermonkey 5.x
+    validations:
+      required: true
+  - type: textarea
+    id: debug
+    attributes:
+      label: Debug report
+      description: Turn on "Debug report in the console" in the settings panel (Alt+Shift+L), reload a watch page, open the console (F12) and paste the `[YT Classic] debug report` output here.
+      render: json
