@@ -3,17 +3,18 @@
 // @namespace    youtube-classic-layout
 // @author       wierucha
 // @license      MIT
-// @version      1.0
+// @version      1.0.1
 // @description  Classic YouTube watch page (comments under the video, compact recommendations on the right) that scales with the window.
 // @match        https://www.youtube.com/*
 // @run-at       document-start
 // @grant        none
+// @noframes
 // ==/UserScript==
 
 (() => {
     'use strict';
 
-    const VERSION = '1.0';
+    const VERSION = '1.0.1';
 
     // ==========================================
     // SETTINGS
@@ -84,8 +85,11 @@
     const SETTINGS = loadSettings();
 
     // Only plain CSS lengths/functions are accepted from the settings.
+    // An empty value falls back to the default (it would break the layout).
     const safeCss = (value, fallback) =>
-        /^[\w\s.,%()+\-*/]*$/.test(value) ? value : fallback;
+        typeof value === 'string' && /^[\w\s.,%()+\-*/]+$/.test(value.trim())
+            ? value.trim()
+            : fallback;
 
     // ==========================================
     // EXPERIMENT FLAGS (switch the new layout off)
@@ -123,8 +127,16 @@
             return flags;
         }
 
+        // A frozen object can't be changed, and a proxy returning other
+        // values than it holds would throw on every read. Use a copy.
+        if (Object.isFrozen(flags)) {
+            const copy = { ...flags, ...FLAGS };
+            patched.add(copy);
+            return copy;
+        }
+
         // Overwrite the real values so enumeration / spreading sees them...
-        try { Object.assign(flags, FLAGS); } catch (_) { /* frozen */ }
+        try { Object.assign(flags, FLAGS); } catch (_) { /* read-only */ }
 
         // ...and keep them forced if the page writes them again later.
         const proxy = new Proxy(flags, {
@@ -195,7 +207,7 @@
 
     const sidebarWidth = safeCss(SETTINGS.sidebarWidth, DEFAULTS.sidebarWidth);
     const thumbnailWidth = safeCss(SETTINGS.thumbnailWidth, DEFAULTS.thumbnailWidth);
-    const playlistThumb = safeCss(SETTINGS.playlistThumbnailWidth, '');
+    const playlistThumb = safeCss(SETTINGS.playlistThumbnailWidth, ''); // empty = off
     const pageGutter = safeCss(SETTINGS.pageGutter, DEFAULTS.pageGutter);
     const reservedBelow = safeCss(SETTINGS.reservedBelowPlayer, DEFAULTS.reservedBelowPlayer);
 
@@ -272,6 +284,8 @@
             min-width: ${playlistThumb} !important;
             max-width: ${playlistThumb} !important;
             flex: 0 0 ${playlistThumb} !important;
+            height: auto !important;
+            aspect-ratio: 16 / 9 !important;
         }
 
         ${WATCH} #playlist yt-thumbnail-view-model {
@@ -420,10 +434,14 @@
     // Lists the watch-page flags that are still on after the overrides and
     // the attributes YouTube puts on the watch page. Copy it into an issue.
 
+    let debugTimer = 0;
+
     function debugReport() {
         if (!SETTINGS.debug) return;
 
-        setTimeout(() => {
+        // 'load' and 'yt-navigate-finish' both fire on the first page.
+        clearTimeout(debugTimer);
+        debugTimer = setTimeout(() => {
             try {
                 const flags =
                     (window.yt && window.yt.config_ &&
@@ -589,15 +607,33 @@
             onmousedown: event => { if (event.target === overlay) close(); }
         }, panel);
 
+        // Keep YouTube's hotkeys (space, k, j, l, numbers...) from acting on
+        // what is typed or toggled in the panel.
+        for (const type of ['keydown', 'keypress', 'keyup']) {
+            overlay.addEventListener(type, event => event.stopPropagation());
+        }
+
         document.addEventListener('keydown', onKey, true);
         document.documentElement.appendChild(overlay);
     }
 
+    const isTyping = target =>
+        !!target && (target.isContentEditable ||
+            /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName || ''));
+
     window.addEventListener('keydown', event => {
-        if (event.altKey && event.shiftKey && event.code === 'KeyL' && !event.repeat) {
-            event.preventDefault();
-            openSettings();
-        }
+        if (
+            event.code !== 'KeyL' || !event.altKey || !event.shiftKey ||
+            event.repeat ||
+            // AltGr reports as Ctrl+Alt on Windows: AltGr+Shift+L types "Ł"
+            // on Polish keyboards and must not open the panel.
+            event.ctrlKey || event.metaKey ||
+            (event.getModifierState && event.getModifierState('AltGraph')) ||
+            isTyping(event.composedPath ? event.composedPath()[0] : event.target)
+        ) return;
+
+        event.preventDefault();
+        openSettings();
     });
 
     // Also available from the console: ytClassicSettings()
