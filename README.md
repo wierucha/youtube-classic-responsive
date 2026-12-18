@@ -16,7 +16,7 @@ A userscript that brings back the classic YouTube watch page and makes it scale 
 - Always theater mode, optional
 - Hide Shorts in the recommendations, end-screen cards, merch shelves, AI summaries and Premium upsells
 - Falls back to YouTube's single column on narrow windows
-- Settings panel with live preview: press **Alt+Shift+L** on YouTube
+- Settings panel with live preview: the gear button in YouTube's top bar, or **Alt+Shift+L**
 - Debug report for bug reports (enable in the settings panel)
 
 ## Install

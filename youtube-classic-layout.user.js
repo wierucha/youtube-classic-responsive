@@ -3,7 +3,7 @@
 // @namespace    youtube-classic-layout
 // @author       wierucha
 // @license      MIT
-// @version      2.0
+// @version      2.1
 // @description  Classic YouTube watch page (comments under the video, compact recommendations on the right) that scales with the window, with spoiler-safe comments, player size presets and clutter switches.
 // @match        https://www.youtube.com/*
 // @run-at       document-start
@@ -14,13 +14,14 @@
 (() => {
     'use strict';
 
-    const VERSION = '2.0';
+    const VERSION = '2.1';
 
     // ==========================================
     // SETTINGS
     // ==========================================
-    // Defaults. Change them here, or press Alt+Shift+L on YouTube to open
-    // the settings panel (saved in this browser, applied right away).
+    // Defaults. Change them here, or open the settings panel on YouTube:
+    // the gear button in the top bar, or Alt+Shift+L (saved in this
+    // browser, applied right away).
 
     const DEFAULTS = {
         // ---- Layout ----
@@ -44,7 +45,7 @@
 
         // Recommendations scroll in their own column and stay in view
         // while you read the comments.
-        stickySidebar: false,
+        stickySidebar: true,
 
         // Remove the new right-hand side rail and the space it reserves.
         hideSideRail: true,
@@ -80,14 +81,14 @@
 
         // Keep the comments folded behind a "Show comments" bar until you
         // click it, so they can't spoil the video.
-        spoilerSafeComments: false,
+        spoilerSafeComments: true,
 
         // Sort comments by "Newest first" instead of "Top comments".
         commentsNewestFirst: false,
 
         // A "Load more" button instead of endless scrolling.
-        loadMoreComments: false,
-        loadMoreRelated: false,
+        loadMoreComments: true,
+        loadMoreRelated: true,
 
         // ---- Hide ----
 
@@ -97,6 +98,10 @@
         hideAiAndUpsells: false,    // AI summaries, Premium upsells
 
         // ---- Advanced ----
+
+        // Gear button in YouTube's top bar that opens the settings panel.
+        // It also shows at a glance that the script is running.
+        showSettingsButton: true,
 
         // Print a report to the browser console (F12) that helps to find
         // out why the layout is not applied. Attach it to bug reports.
@@ -427,6 +432,33 @@
 
         .ytcl-load-more:hover {
             background: var(--yt-spec-button-chip-background-hover, rgba(0, 0, 0, .1));
+        }
+
+        /* ---- Settings button in the top bar ---- */
+        #ytcl-settings-button {
+            display: ${S.showSettingsButton ? 'inline-flex' : 'none'};
+            align-items: center;
+            justify-content: center;
+            flex: none;
+            width: 40px;
+            height: 40px;
+            margin-right: 8px;
+            padding: 0;
+            border: 0;
+            border-radius: 50%;
+            cursor: pointer;
+            background: transparent;
+            color: var(--yt-spec-text-primary, #0f0f0f);
+        }
+
+        #ytcl-settings-button:hover {
+            background: var(--yt-spec-badge-chip-background, rgba(0, 0, 0, .1));
+        }
+
+        #ytcl-settings-button svg {
+            width: 24px;
+            height: 24px;
+            fill: currentColor;
         }
 
         /* ---- Hide switches ---- */
@@ -827,12 +859,52 @@
     }
 
     // ==========================================
+    // SETTINGS BUTTON (top bar)
+    // ==========================================
+
+    const GEAR_PATH =
+        'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 ' +
+        '0 0 0 .12-.61l-1.92-3.32a.488.488 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94' +
+        'l-.36-2.54a.484.484 0 0 0-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13' +
+        '.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 ' +
+        '1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c' +
+        '.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c' +
+        '.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22' +
+        'l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6' +
+        's1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z';
+
+    function ensureSettingsButton() {
+        if (document.getElementById('ytcl-settings-button')) return;
+
+        const end = document.querySelector('ytd-masthead #end');
+        if (!end) return;
+
+        const SVG = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(SVG, 'svg');
+        svg.setAttribute('viewBox', '0 0 24 24');
+        const path = document.createElementNS(SVG, 'path');
+        path.setAttribute('d', GEAR_PATH);
+        svg.append(path);
+
+        const button = h('button', {
+            id: 'ytcl-settings-button',
+            type: 'button',
+            title: `Classic Responsive Layout ${VERSION}: settings (Alt+Shift+L)`,
+            onclick: () => openSettings()
+        }, svg);
+        button.setAttribute('aria-label', 'Classic Responsive Layout settings');
+
+        end.prepend(button);
+    }
+
+    // ==========================================
     // PAGE WATCHER
     // ==========================================
 
     let refreshTimer = 0;
 
     function refresh() {
+        ensureSettingsButton();
         updateCommentsGate();
         updateLoadMore();
         sortCommentsNewest();
@@ -961,6 +1033,7 @@
         ['checkbox', 'hideAiAndUpsells', 'AI summaries and Premium upsells'],
 
         ['section', 'Advanced'],
+        ['checkbox', 'showSettingsButton', 'Settings button in the top bar'],
         ['checkbox', 'debug', 'Debug report in the console']
     ];
 
