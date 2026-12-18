@@ -3,8 +3,8 @@
 // @namespace    youtube-classic-layout
 // @author       wierucha
 // @license      MIT
-// @version      1.0.1
-// @description  Classic YouTube watch page (comments under the video, compact recommendations on the right) that scales with the window.
+// @version      2.0
+// @description  Classic YouTube watch page (comments under the video, compact recommendations on the right) that scales with the window, with spoiler-safe comments, player size presets and clutter switches.
 // @match        https://www.youtube.com/*
 // @run-at       document-start
 // @grant        none
@@ -14,15 +14,24 @@
 (() => {
     'use strict';
 
-    const VERSION = '1.0.1';
+    const VERSION = '2.0';
 
     // ==========================================
     // SETTINGS
     // ==========================================
     // Defaults. Change them here, or press Alt+Shift+L on YouTube to open
-    // the settings panel (saved in this browser, applied after a reload).
+    // the settings panel (saved in this browser, applied right away).
 
     const DEFAULTS = {
+        // ---- Layout ----
+
+        // Use the whole window width: the video and comment column take
+        // all the space the sidebar doesn't. false = YouTube's stock widths.
+        widePlayer: true,
+
+        // Space left on the left and right edge of the page.
+        pageGutter: '24px',
+
         // Right-hand column width (recommendations). Classic = 402px.
         sidebarWidth: 'clamp(300px, 24vw, 402px)',
 
@@ -33,12 +42,25 @@
         // Playlist panel thumbnail width. Empty = YouTube's default.
         playlistThumbnailWidth: '',
 
-        // Use the whole window width: the video and comment column take
-        // all the space the sidebar doesn't. false = YouTube's stock widths.
-        widePlayer: true,
+        // Recommendations scroll in their own column and stay in view
+        // while you read the comments.
+        stickySidebar: false,
 
-        // Space left on the left and right edge of the page.
-        pageGutter: '24px',
+        // Remove the new right-hand side rail and the space it reserves.
+        hideSideRail: true,
+
+        // ---- Player ----
+
+        // 'fill' = as big as the window allows, 'medium' = up to 1280px
+        // wide (720p), 'small' = up to 854px wide (480p). Medium and small
+        // keep the page centered.
+        playerSize: 'fill',
+
+        // Limit the player's height so it fits the window. For 'fill',
+        // this is the space kept free under the player: 0px = player
+        // bottom edge at the window bottom, ~140px = title row visible too.
+        fitPlayerToHeight: true,
+        reservedBelowPlayer: '16px',
 
         // Keep the player at a fixed shape whatever the video's own
         // resolution. Options: '16:9', '21:9', '4:3'.
@@ -48,38 +70,72 @@
         // Crop the video to fill the player instead of showing black bars.
         cropPlayer: false,
 
-        // Limit the player's height so it fits the window. This is the
-        // space kept free under the player: 0px = player bottom edge at
-        // the window bottom, ~140px = title and channel row visible too.
-        fitPlayerToHeight: true,
-        reservedBelowPlayer: '16px',
+        // Open every video in theater mode.
+        alwaysTheater: false,
 
-        // Remove the new right-hand side rail and the space it reserves.
-        hideSideRail: true,
-
-        // Also switch off ambient ("cinematics") mode.
+        // Switch off ambient ("cinematics") mode. Needs a page reload.
         disableCinematics: true,
+
+        // ---- Comments ----
+
+        // Keep the comments folded behind a "Show comments" bar until you
+        // click it, so they can't spoil the video.
+        spoilerSafeComments: false,
+
+        // Sort comments by "Newest first" instead of "Top comments".
+        commentsNewestFirst: false,
+
+        // A "Load more" button instead of endless scrolling.
+        loadMoreComments: false,
+        loadMoreRelated: false,
+
+        // ---- Hide ----
+
+        hideShorts: false,          // Shorts in the recommendations
+        hideEndScreen: false,       // end-screen cards and video wall
+        hideMerch: false,           // merch, tickets and offers shelves
+        hideAiAndUpsells: false,    // AI summaries, Premium upsells
+
+        // ---- Advanced ----
 
         // Print a report to the browser console (F12) that helps to find
         // out why the layout is not applied. Attach it to bug reports.
         debug: false
     };
 
+    const CHOICES = {
+        playerSize: ['fill', 'medium', 'small'],
+        aspectRatio: ['16:9', '21:9', '4:3']
+    };
+
+    // Settings that only take effect after a reload (read once by YouTube).
+    const RELOAD_KEYS = ['disableCinematics'];
+
     const STORAGE_KEY = 'yt-classic-layout-settings';
 
-    function loadSettings() {
-        let stored = {};
-        try {
-            stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}') || {};
-        } catch (_) { /* ignore */ }
-
+    function normalize(input) {
         const settings = { ...DEFAULTS };
+        if (!input || typeof input !== 'object') return settings;
+
         for (const key of Object.keys(DEFAULTS)) {
-            if (typeof stored[key] === typeof DEFAULTS[key]) {
-                settings[key] = stored[key];
-            }
+            const value = input[key];
+            if (typeof value !== typeof DEFAULTS[key]) continue;
+            if (CHOICES[key] && !CHOICES[key].includes(value)) continue;
+            settings[key] = value;
         }
         return settings;
+    }
+
+    function loadSettings() {
+        try {
+            return normalize(JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}'));
+        } catch (_) {
+            return { ...DEFAULTS };
+        }
+    }
+
+    function storeSettings(settings) {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(settings)); } catch (_) { /* ignore */ }
     }
 
     const SETTINGS = loadSettings();
@@ -90,6 +146,9 @@
         typeof value === 'string' && /^[\w\s.,%()+\-*/]+$/.test(value.trim())
             ? value.trim()
             : fallback;
+
+    const isWatchPage = () => location.pathname === '/watch';
+    const currentVideoId = () => new URLSearchParams(location.search).get('v');
 
     // ==========================================
     // EXPERIMENT FLAGS (switch the new layout off)
@@ -196,48 +255,56 @@
     //
     // Design rule: YouTube's own layout engine (ytd-watch-flexy) already
     // sizes the columns and the player and switches to a single column
-    // on narrow windows. So this CSS only
-    //   1. removes the side rail and the space it reserves,
-    //   2. widens the page and feeds YouTube's own size variables,
-    //   3. restyles recommendation and playlist thumbnails.
+    // on narrow windows. So this CSS mostly feeds YouTube's own size
+    // variables and leaves the layout engine in charge.
     // Width rules sit inside a media query matching YouTube's two-column
     // breakpoint, so narrow windows keep the native single-column layout.
-    // (No attribute names such as [flexy] are required, so a rename on
-    // YouTube's side cannot silently disable the rules.)
-
-    const sidebarWidth = safeCss(SETTINGS.sidebarWidth, DEFAULTS.sidebarWidth);
-    const thumbnailWidth = safeCss(SETTINGS.thumbnailWidth, DEFAULTS.thumbnailWidth);
-    const playlistThumb = safeCss(SETTINGS.playlistThumbnailWidth, ''); // empty = off
-    const pageGutter = safeCss(SETTINGS.pageGutter, DEFAULTS.pageGutter);
-    const reservedBelow = safeCss(SETTINGS.reservedBelowPlayer, DEFAULTS.reservedBelowPlayer);
-
-    let [RATIO_W, RATIO_H] = String(SETTINGS.aspectRatio).split(':').map(Number);
-    if (!(RATIO_W > 0 && RATIO_H > 0)) [RATIO_W, RATIO_H] = [16, 9];
+    // Nothing applies in fullscreen.
 
     const WATCH = 'ytd-watch-flexy';
     const NOT_FULLSCREEN = `${WATCH}:not([fullscreen])`;
     const DEFAULT_VIEW = `${WATCH}:not([theater]):not([fullscreen])`;
 
-    const HEIGHT_FIT = `(
-                   (
-                       100vh
-                       - var(--ytd-watch-flexy-masthead-height, 56px)
-                       - ${reservedBelow}
-                   ) * ${RATIO_W} / ${RATIO_H}
-               )`;
+    const PRESET_WIDTHS = { medium: '1280px', small: '854px' };
 
-    const playerMaxWidth = SETTINGS.fitPlayerToHeight
-        ? `calc${HEIGHT_FIT}`
-        : '9999px';
+    // Top-level continuation items only (never "Show more replies"), and
+    // only after the first batch, so the first comments still load.
+    const MORE_COMMENTS =
+        'ytd-comments#comments #contents > ytd-comment-thread-renderer ~ ytd-continuation-item-renderer';
+    const MORE_RELATED =
+        '#related :is(#items, #contents) > :not(ytd-continuation-item-renderer) ~ ytd-continuation-item-renderer';
 
-    const css = `
+    function buildCss(S) {
+        const sidebarWidth = safeCss(S.sidebarWidth, DEFAULTS.sidebarWidth);
+        const thumbnailWidth = safeCss(S.thumbnailWidth, DEFAULTS.thumbnailWidth);
+        const playlistThumb = safeCss(S.playlistThumbnailWidth, ''); // empty = off
+        const pageGutter = safeCss(S.pageGutter, DEFAULTS.pageGutter);
+        const reservedBelow = safeCss(S.reservedBelowPlayer, DEFAULTS.reservedBelowPlayer);
+
+        let [ratioW, ratioH] = String(S.aspectRatio).split(':').map(Number);
+        if (!(ratioW > 0 && ratioH > 0)) [ratioW, ratioH] = [16, 9];
+
+        const heightFit = `calc(
+            (
+                100vh
+                - var(--ytd-watch-flexy-masthead-height, 56px)
+                - ${reservedBelow}
+            ) * ${ratioW} / ${ratioH}
+        )`;
+
+        const preset = PRESET_WIDTHS[S.playerSize];
+        const playerMaxWidth = preset
+            ? (S.fitPlayerToHeight ? `min(${preset}, ${heightFit})` : preset)
+            : (S.fitPlayerToHeight ? heightFit : '9999px');
+
+        return `
         :root {
             --yt-classic-sidebar-width: ${sidebarWidth};
             --yt-classic-thumb-width: ${thumbnailWidth};
             --yt-classic-page-gutter: ${pageGutter};
         }
 
-        ${SETTINGS.hideSideRail ? `
+        ${S.hideSideRail ? `
         /* ---- Side rail and the space it reserves ---- */
         .ytSideRailViewModelHost,
         yt-side-rail-view-model,
@@ -255,15 +322,15 @@
         }
         ` : ''}
 
-        ${SETTINGS.fixedAspectRatio ? `
+        ${S.fixedAspectRatio ? `
         /* ---- Fixed player shape (YouTube sets these from the video) ---- */
         ${WATCH} {
             --ytd-watch-flexy-width-ratio: 1 !important;
-            --ytd-watch-flexy-height-ratio: ${RATIO_H / RATIO_W} !important;
+            --ytd-watch-flexy-height-ratio: ${ratioH / ratioW} !important;
         }
         ` : ''}
 
-        ${SETTINGS.cropPlayer ? `
+        ${S.cropPlayer ? `
         /* ---- Crop the video to fill the player (no black bars) ---- */
         ${NOT_FULLSCREEN} #movie_player .html5-main-video {
             width: 100% !important;
@@ -293,6 +360,135 @@
         }
         ` : ''}
 
+        /* ---- Spoiler-safe comments ---- */
+        #ytcl-comments-gate {
+            display: none;
+        }
+
+        html[ytcl-comments-gated] ${WATCH} ytd-comments#comments {
+            display: none !important;
+        }
+
+        html[ytcl-comments-gated] #ytcl-comments-gate {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            width: 100%;
+            margin: 24px 0;
+            padding: 14px 16px;
+            border: 0;
+            border-radius: 12px;
+            cursor: pointer;
+            text-align: left;
+            font: 500 14px/20px Roboto, Arial, sans-serif;
+            background: var(--yt-spec-badge-chip-background, rgba(0, 0, 0, .05));
+            color: var(--yt-spec-text-primary, #0f0f0f);
+        }
+
+        html[ytcl-comments-gated] #ytcl-comments-gate:hover {
+            background: var(--yt-spec-button-chip-background-hover, rgba(0, 0, 0, .1));
+        }
+
+        #ytcl-comments-gate .ytcl-note {
+            font-weight: 400;
+            opacity: .7;
+        }
+
+        /* No comments on this video (e.g. live streams): no gate either. */
+        ${WATCH}:has(ytd-comments#comments[hidden]) #ytcl-comments-gate {
+            display: none !important;
+        }
+
+        /* ---- "Load more" instead of endless scrolling ---- */
+        ${S.loadMoreComments ? `
+        ${WATCH} ${MORE_COMMENTS}:not([ytcl-load]) {
+            display: none !important;
+        }
+        ` : ''}
+
+        ${S.loadMoreRelated ? `
+        ${WATCH} ${MORE_RELATED}:not([ytcl-load]) {
+            display: none !important;
+        }
+        ` : ''}
+
+        .ytcl-load-more {
+            display: block;
+            width: 100%;
+            margin: 8px 0 16px;
+            padding: 10px 16px;
+            border: 0;
+            border-radius: 18px;
+            cursor: pointer;
+            font: 500 14px/20px Roboto, Arial, sans-serif;
+            background: var(--yt-spec-badge-chip-background, rgba(0, 0, 0, .05));
+            color: var(--yt-spec-text-primary, #0f0f0f);
+        }
+
+        .ytcl-load-more:hover {
+            background: var(--yt-spec-button-chip-background-hover, rgba(0, 0, 0, .1));
+        }
+
+        /* ---- Hide switches ---- */
+        ${S.hideShorts ? `
+        ${WATCH} #related :is(
+            ytd-reel-shelf-renderer,
+            ytd-rich-shelf-renderer,
+            grid-shelf-view-model,
+            ytm-shorts-lockup-view-model,
+            ytm-shorts-lockup-view-model-v2
+        ),
+        ${WATCH} #related :is(
+            .yt-lockup-view-model--wrapper,
+            yt-lockup-view-model,
+            ytd-compact-video-renderer
+        ):has(a[href^="/shorts/"]) {
+            display: none !important;
+        }
+        ` : ''}
+
+        ${S.hideEndScreen ? `
+        #movie_player :is(
+            .ytp-ce-element,
+            .ytp-ce-shadow,
+            .ytp-endscreen-content,
+            .html5-endscreen,
+            .ytp-fullscreen-grid
+        ) {
+            display: none !important;
+        }
+        ` : ''}
+
+        ${S.hideMerch ? `
+        ${WATCH} :is(
+            ytd-merch-shelf-renderer,
+            ytd-ticket-shelf-renderer,
+            ytd-donation-shelf-renderer,
+            ytd-offer-module-renderer,
+            #ticket-shelf,
+            #merch-shelf
+        ) {
+            display: none !important;
+        }
+        ` : ''}
+
+        ${S.hideAiAndUpsells ? `
+        ytd-mealbar-promo-renderer,
+        ytd-banner-promo-renderer,
+        ytd-statement-banner-renderer,
+        ytd-primetime-promo-renderer,
+        tp-yt-paper-dialog:has(ytd-mealbar-promo-renderer),
+        ${WATCH} #below :is(
+            [class*="video-summary" i],
+            [class*="VideoSummary"],
+            [class*="ai-summary" i],
+            [class*="AiSummary"]
+        ),
+        ${WATCH} ytd-engagement-panel-section-list-renderer[target-id*="summary" i] {
+            display: none !important;
+        }
+        ` : ''}
+
         @media (min-width: 1017px) {
 
             /* ---- Sidebar width follows the window ---- */
@@ -301,7 +497,7 @@
                     var(--yt-classic-sidebar-width) !important;
             }
 
-            ${SETTINGS.widePlayer ? `
+            ${S.widePlayer ? `
             /* ---- Page uses the full window width ---- */
             ${NOT_FULLSCREEN} #columns {
                 max-width: none !important;
@@ -312,12 +508,42 @@
                 padding-left: var(--yt-classic-page-gutter) !important;
                 padding-right: var(--yt-classic-page-gutter) !important;
             }
+            ` : ''}
 
-            /* ---- Player grows into the space ---- */
+            ${preset ? `
+            /* ---- Smaller player: keep the page centered ---- */
+            ${DEFAULT_VIEW} #columns {
+                max-width: calc(
+                    ${playerMaxWidth}
+                    + var(--yt-classic-sidebar-width)
+                    + 2 * var(--yt-classic-page-gutter)
+                    + 24px
+                ) !important;
+                margin-left: auto !important;
+                margin-right: auto !important;
+            }
+            ` : ''}
+
+            ${S.widePlayer || preset ? `
+            /* ---- Player size ---- */
             ${DEFAULT_VIEW},
             ${DEFAULT_VIEW} #primary {
                 --ytd-watch-flexy-max-player-width:
                     ${playerMaxWidth} !important;
+            }
+            ` : ''}
+
+            ${S.stickySidebar ? `
+            /* ---- Sidebar scrolls on its own and stays in view ---- */
+            ${NOT_FULLSCREEN} #secondary {
+                position: sticky !important;
+                top: var(--ytd-watch-flexy-masthead-height, 56px) !important;
+                align-self: flex-start !important;
+                max-height: calc(100vh - var(--ytd-watch-flexy-masthead-height, 56px)) !important;
+                overflow-y: auto !important;
+                overscroll-behavior: contain;
+                scrollbar-width: thin;
+                box-sizing: border-box !important;
             }
             ` : ''}
 
@@ -402,22 +628,25 @@
                 flex: 0 0 var(--yt-classic-thumb-width) !important;
             }
         }
-    `;
+        `;
+    }
 
     // ==========================================
     // STYLE INJECTION
     // ==========================================
 
+    const styleEl = document.createElement('style');
+    styleEl.id = 'yt-classic-responsive-style';
+
+    function applyCss(settings) {
+        styleEl.textContent = buildCss(settings);
+    }
+
+    applyCss(SETTINGS);
+
     function injectStyle() {
         if (!document.documentElement) return false;
-
-        if (!document.getElementById('yt-classic-responsive-style')) {
-            const style = document.createElement('style');
-            style.id = 'yt-classic-responsive-style';
-            style.textContent = css;
-            document.documentElement.appendChild(style);
-        }
-
+        if (!styleEl.isConnected) document.documentElement.appendChild(styleEl);
         return true;
     }
 
@@ -429,10 +658,218 @@
     }
 
     // ==========================================
+    // DOM HELPER
+    // ==========================================
+    // DOM calls only (no innerHTML), which YouTube's Trusted Types policy
+    // would block.
+
+    function h(tag, props = {}, ...children) {
+        const node = document.createElement(tag);
+        for (const [key, value] of Object.entries(props)) {
+            if (key === 'style') node.style.cssText = value;
+            else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
+            else node[key] = value;
+        }
+        node.append(...children);
+        return node;
+    }
+
+    // ==========================================
+    // SPOILER-SAFE COMMENTS
+    // ==========================================
+
+    let revealedVideo = null;
+
+    function updateCommentsGate() {
+        const gated =
+            SETTINGS.spoilerSafeComments &&
+            isWatchPage() &&
+            revealedVideo !== currentVideoId();
+
+        document.documentElement.toggleAttribute('ytcl-comments-gated', gated);
+        if (!gated) return;
+
+        const comments = document.querySelector(`${WATCH} ytd-comments#comments`);
+        if (!comments) return;
+
+        let gate = document.getElementById('ytcl-comments-gate');
+        if (gate && gate.nextElementSibling === comments) return;
+        if (gate) gate.remove();
+
+        gate = h('button', {
+            id: 'ytcl-comments-gate',
+            type: 'button',
+            onclick: () => {
+                revealedVideo = currentVideoId();
+                updateCommentsGate();
+            }
+        },
+            'Show comments',
+            h('span', { className: 'ytcl-note', textContent: '(may contain spoilers)' })
+        );
+
+        comments.before(gate);
+    }
+
+    // ==========================================
+    // COMMENTS: NEWEST FIRST
+    // ==========================================
+    // Picks the second entry of the sort menu ("Newest first"), so it works
+    // in every interface language. Once per video: choosing "Top comments"
+    // by hand afterwards is kept.
+
+    let sortedVideo = null;
+
+    function isSelected(node) {
+        const SELECTED = '.iron-selected, [aria-selected="true"], [selected]';
+        return node.matches(SELECTED) || !!node.querySelector(SELECTED);
+    }
+
+    function sortCommentsNewest() {
+        if (!SETTINGS.commentsNewestFirst || !isWatchPage()) return;
+
+        const videoId = currentVideoId();
+        if (sortedVideo === videoId) return;
+
+        const menu = document.querySelector(`${WATCH} ytd-comments#comments #sort-menu`);
+        if (!menu) return;
+
+        const options = [
+            ...menu.querySelectorAll('tp-yt-paper-listbox > a, tp-yt-paper-listbox > tp-yt-paper-item')
+        ];
+        const chips = [...menu.querySelectorAll('yt-chip-cloud-chip-renderer, chip-view-model')];
+        const newest = options[1] || chips[1];
+        if (!newest) return;
+
+        sortedVideo = videoId;
+        if (!isSelected(newest)) newest.click();
+    }
+
+    // ==========================================
+    // "LOAD MORE" BUTTONS
+    // ==========================================
+    // The continuation item that would load more on scrolling is hidden by
+    // the CSS; the button un-hides it, and YouTube then loads the next part.
+
+    const LOAD_MORE = [
+        ['loadMoreComments', MORE_COMMENTS, 'Load more comments'],
+        ['loadMoreRelated', MORE_RELATED, 'Load more videos']
+    ];
+
+    function updateLoadMore() {
+        for (const button of document.querySelectorAll('.ytcl-load-more')) {
+            const target = button.ytclTarget;
+            if (
+                !target || !target.isConnected ||
+                target.hasAttribute('ytcl-load') ||
+                button.previousElementSibling !== target ||
+                !SETTINGS[button.ytclKey] || !isWatchPage()
+            ) button.remove();
+        }
+
+        if (!isWatchPage()) return;
+
+        for (const [key, selector, label] of LOAD_MORE) {
+            if (!SETTINGS[key]) continue;
+
+            for (const target of document.querySelectorAll(`${WATCH} ${selector}:not([ytcl-load])`)) {
+                const next = target.nextElementSibling;
+                if (next && next.ytclTarget === target) continue;
+
+                const button = h('button', {
+                    type: 'button',
+                    className: 'ytcl-load-more',
+                    textContent: label,
+                    onclick: () => {
+                        target.setAttribute('ytcl-load', '');
+                        button.remove();
+                    }
+                });
+                button.ytclTarget = target;
+                button.ytclKey = key;
+                target.after(button);
+            }
+        }
+    }
+
+    // ==========================================
+    // ALWAYS THEATER MODE
+    // ==========================================
+    // YouTube restores theater mode by itself a moment after loading, so
+    // this only clicks the button once that had time to happen, and only
+    // once per video: leaving theater mode by hand is kept.
+
+    let theaterVideo = null;
+
+    function ensureTheater() {
+        if (!SETTINGS.alwaysTheater || !isWatchPage()) return;
+
+        const videoId = currentVideoId();
+        if (theaterVideo === videoId) return;
+
+        const watch = document.querySelector(WATCH);
+        if (!watch || watch.hidden) return;
+
+        if (watch.hasAttribute('theater') || watch.hasAttribute('fullscreen')) {
+            theaterVideo = videoId;
+            return;
+        }
+
+        const button = document.querySelector('#movie_player .ytp-size-button');
+        if (!button || button.offsetParent === null) return;
+
+        theaterVideo = videoId;
+        button.click();
+    }
+
+    function scheduleTheater() {
+        for (const delay of [800, 2000, 4000]) setTimeout(ensureTheater, delay);
+    }
+
+    // ==========================================
+    // PAGE WATCHER
+    // ==========================================
+
+    let refreshTimer = 0;
+
+    function refresh() {
+        updateCommentsGate();
+        updateLoadMore();
+        sortCommentsNewest();
+    }
+
+    function scheduleRefresh() {
+        if (refreshTimer) return;
+        refreshTimer = setTimeout(() => {
+            refreshTimer = 0;
+            refresh();
+        }, 150);
+    }
+
+    function startWatcher() {
+        new MutationObserver(scheduleRefresh)
+            .observe(document.documentElement, { childList: true, subtree: true });
+        refresh();
+        scheduleTheater();
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', startWatcher, { once: true });
+    } else {
+        startWatcher();
+    }
+
+    window.addEventListener('yt-navigate-finish', () => {
+        scheduleRefresh();
+        scheduleTheater();
+        debugReport();
+    });
+
+    // ==========================================
     // DEBUG REPORT
     // ==========================================
     // Lists the watch-page flags that are still on after the overrides and
-    // the attributes YouTube puts on the watch page. Copy it into an issue.
+    // the state of the watch page. Copy it into an issue.
 
     let debugTimer = 0;
 
@@ -452,6 +889,15 @@
                     script: VERSION,
                     userAgent: navigator.userAgent,
                     window: `${innerWidth}x${innerHeight}`,
+                    page: watch ? {
+                        theater: watch.hasAttribute('theater'),
+                        fullscreen: watch.hasAttribute('fullscreen'),
+                        twoColumns: watch.hasAttribute('is-two-columns_'),
+                        liveChat: !!document.querySelector('ytd-live-chat-frame'),
+                        comments: !!document.querySelector(`${WATCH} ytd-comments#comments`),
+                        sortMenu: !!document.querySelector(`${WATCH} #sort-menu`),
+                        sideRail: !!document.querySelector('.ytSideRailViewModelHost, yt-side-rail-view-model')
+                    } : null,
                     flagsStillOn: Object.keys(flags).filter(key =>
                         /watch|grid|theater|panel|rail/.test(key) && flags[key]),
                     watchPageAttributes: watch
@@ -470,40 +916,66 @@
         }, 1500);
     }
 
-    window.addEventListener('yt-navigate-finish', debugReport);
     window.addEventListener('load', debugReport);
 
     // ==========================================
     // SETTINGS PANEL (Alt+Shift+L)
     // ==========================================
-    // Built with DOM calls only (no innerHTML), which YouTube's Trusted
-    // Types policy would block.
+    // Changes are previewed while you edit and applied on save without a
+    // reload (except the settings marked "reload").
 
     const FIELDS = [
+        ['section', 'Layout'],
         ['checkbox', 'widePlayer', 'Use the full window width'],
-        ['checkbox', 'fixedAspectRatio', 'Fixed player shape'],
-        ['select', 'aspectRatio', 'Player shape', ['16:9', '21:9', '4:3']],
-        ['checkbox', 'fitPlayerToHeight', 'Player fits the window height'],
-        ['text', 'reservedBelowPlayer', 'Space under the player (e.g. 16px)'],
-        ['checkbox', 'cropPlayer', 'Crop video to fill the player'],
+        ['text', 'pageGutter', 'Side gutter (e.g. 24px)'],
         ['text', 'sidebarWidth', 'Sidebar width (CSS value)'],
         ['text', 'thumbnailWidth', 'Recommendation thumbnail width'],
         ['text', 'playlistThumbnailWidth', 'Playlist thumbnail width (empty = default)'],
-        ['text', 'pageGutter', 'Side gutter (e.g. 24px)'],
+        ['checkbox', 'stickySidebar', 'Sticky sidebar with its own scrolling'],
         ['checkbox', 'hideSideRail', 'Hide the side rail'],
-        ['checkbox', 'disableCinematics', 'Turn off ambient mode'],
+
+        ['section', 'Player'],
+        ['select', 'playerSize', 'Player size', [
+            ['fill', 'Fill'], ['medium', 'Medium (720p)'], ['small', 'Small (480p)']
+        ]],
+        ['checkbox', 'fitPlayerToHeight', 'Player fits the window height'],
+        ['text', 'reservedBelowPlayer', 'Space under the player (Fill)'],
+        ['checkbox', 'fixedAspectRatio', 'Fixed player shape'],
+        ['select', 'aspectRatio', 'Player shape', [
+            ['16:9', '16:9'], ['21:9', '21:9'], ['4:3', '4:3']
+        ]],
+        ['checkbox', 'cropPlayer', 'Crop video to fill the player'],
+        ['checkbox', 'alwaysTheater', 'Always theater mode'],
+        ['checkbox', 'disableCinematics', 'Turn off ambient mode (reload)'],
+
+        ['section', 'Comments'],
+        ['checkbox', 'spoilerSafeComments', 'Spoiler-safe: fold comments until clicked'],
+        ['checkbox', 'commentsNewestFirst', 'Sort by "Newest first"'],
+        ['checkbox', 'loadMoreComments', '"Load more" button for comments'],
+        ['checkbox', 'loadMoreRelated', '"Load more" button for recommendations'],
+
+        ['section', 'Hide'],
+        ['checkbox', 'hideShorts', 'Shorts in the recommendations'],
+        ['checkbox', 'hideEndScreen', 'End-screen cards and video wall'],
+        ['checkbox', 'hideMerch', 'Merch, tickets and offers'],
+        ['checkbox', 'hideAiAndUpsells', 'AI summaries and Premium upsells'],
+
+        ['section', 'Advanced'],
         ['checkbox', 'debug', 'Debug report in the console']
     ];
 
-    function h(tag, props = {}, ...children) {
-        const node = document.createElement(tag);
-        for (const [key, value] of Object.entries(props)) {
-            if (key === 'style') node.style.cssText = value;
-            else if (key.startsWith('on')) node.addEventListener(key.slice(2), value);
-            else node[key] = value;
-        }
-        node.append(...children);
-        return node;
+    function commit(next) {
+        const needsReload = RELOAD_KEYS.some(key => next[key] !== SETTINGS[key]);
+
+        Object.assign(SETTINGS, next);
+        applyCss(SETTINGS);
+
+        // Let the comment features act again on the current video.
+        sortedVideo = null;
+        refresh();
+        ensureTheater();
+
+        if (needsReload) location.reload();
     }
 
     function openSettings() {
@@ -512,16 +984,24 @@
         const inputs = {};
 
         const rows = FIELDS.map(([type, key, label, options]) => {
+            if (type === 'section') {
+                return h('h3', {
+                    textContent: key,
+                    style: 'margin:18px 0 4px;font-size:13px;font-weight:500;' +
+                           'text-transform:uppercase;letter-spacing:.04em;opacity:.6;'
+                });
+            }
+
             let input;
 
             if (type === 'checkbox') {
                 input = h('input', { type: 'checkbox', checked: !!SETTINGS[key] });
             } else if (type === 'select') {
-                input = h('select', {}, ...options.map(option =>
+                input = h('select', { style: 'padding:4px 6px;' }, ...options.map(([value, text]) =>
                     h('option', {
-                        value: option,
-                        textContent: option,
-                        selected: option === SETTINGS[key]
+                        value,
+                        textContent: text,
+                        selected: value === SETTINGS[key]
                     })));
             } else {
                 input = h('input', {
@@ -531,39 +1011,53 @@
                 });
             }
 
-            inputs[key] = input;
+            inputs[key] = { type, input };
 
             return h('label', {
                 style: 'display:flex;justify-content:space-between;' +
-                       'align-items:center;gap:12px;margin:8px 0;'
+                       'align-items:center;gap:12px;margin:6px 0;'
             }, h('span', { textContent: label }), input);
         });
+
+        const readDraft = () => {
+            const draft = {};
+            for (const [key, { type, input }] of Object.entries(inputs)) {
+                draft[key] = type === 'checkbox' ? input.checked : input.value.trim();
+            }
+            return normalize(draft);
+        };
+
+        const preview = () => applyCss(readDraft());
 
         const close = () => {
             overlay.remove();
             document.removeEventListener('keydown', onKey, true);
         };
 
+        const cancel = () => {
+            applyCss(SETTINGS);
+            close();
+        };
+
         const onKey = event => {
-            if (event.key === 'Escape') close();
+            if (event.key === 'Escape') cancel();
         };
 
         const save = () => {
-            const next = {};
-            for (const [type, key] of FIELDS) {
-                const input = inputs[key];
-                next[key] = type === 'checkbox' ? input.checked : input.value.trim();
-            }
-            try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); } catch (_) { /* ignore */ }
-            location.reload();
+            const next = readDraft();
+            storeSettings(next);
+            close();
+            commit(next);
         };
 
         const reset = () => {
             try { localStorage.removeItem(STORAGE_KEY); } catch (_) { /* ignore */ }
-            location.reload();
+            close();
+            commit({ ...DEFAULTS });
         };
 
         const button = (text, onclick, primary) => h('button', {
+            type: 'button',
             textContent: text,
             onclick,
             style: 'padding:8px 16px;border-radius:18px;border:0;cursor:pointer;' +
@@ -577,25 +1071,27 @@
         const panel = h('div', {
             style: 'background:var(--yt-spec-base-background,#fff);' +
                    'color:var(--yt-spec-text-primary,#0f0f0f);' +
-                   'border-radius:12px;padding:20px 24px;width:480px;' +
+                   'border-radius:12px;padding:20px 24px;width:500px;' +
                    'max-width:92vw;max-height:88vh;overflow:auto;' +
                    'font:14px Roboto,Arial,sans-serif;' +
-                   'box-shadow:0 8px 32px rgba(0,0,0,.4);'
+                   'box-shadow:0 8px 32px rgba(0,0,0,.4);',
+            oninput: preview,
+            onchange: preview
         },
             h('h2', {
-                textContent: 'Classic Responsive Layout',
+                textContent: `Classic Responsive Layout ${VERSION}`,
                 style: 'margin:0 0 4px;font-size:18px;'
             }),
             h('div', {
-                textContent: 'Saved in this browser. The page reloads on save.',
-                style: 'margin-bottom:12px;opacity:.7;font-size:12px;'
+                textContent: 'Changes preview live. Saved in this browser.',
+                style: 'opacity:.7;font-size:12px;'
             }),
             ...rows,
             h('div', {
-                style: 'display:flex;justify-content:flex-end;gap:8px;margin-top:16px;'
+                style: 'display:flex;justify-content:flex-end;gap:8px;margin-top:20px;'
             },
                 button('Reset', reset, false),
-                button('Cancel', close, false),
+                button('Cancel', cancel, false),
                 button('Save', save, true))
         );
 
@@ -603,8 +1099,8 @@
             id: 'yt-classic-settings',
             style: 'position:fixed;inset:0;z-index:2147483647;display:flex;' +
                    'align-items:center;justify-content:center;' +
-                   'background:rgba(0,0,0,.5);',
-            onmousedown: event => { if (event.target === overlay) close(); }
+                   'background:rgba(0,0,0,.35);',
+            onmousedown: event => { if (event.target === overlay) cancel(); }
         }, panel);
 
         // Keep YouTube's hotkeys (space, k, j, l, numbers...) from acting on

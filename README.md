@@ -8,9 +8,15 @@ A userscript that brings back the classic YouTube watch page and makes it scale 
 - New side rail and its empty space removed
 - Page fills the window width, no empty side margins
 - Player fits the window height and keeps a fixed shape (16:9, 21:9 or 4:3) whatever the video's resolution, with an option to crop instead of black bars
-- Classic-width sidebar with slightly larger recommendation thumbnails, optional larger playlist thumbnails
+- Player size presets: Fill, Medium (720p) or Small (480p)
+- Classic-width sidebar with slightly larger recommendation thumbnails, optional sticky sidebar with its own scrolling
+- Spoiler-safe comments: folded until you click "Show comments"
+- Comments sorted by "Newest first", optional
+- "Load more" buttons instead of endless scrolling for comments and recommendations
+- Always theater mode, optional
+- Hide Shorts in the recommendations, end-screen cards, merch shelves, AI summaries and Premium upsells
 - Falls back to YouTube's single column on narrow windows
-- Settings panel: press **Alt+Shift+L** on YouTube
+- Settings panel with live preview: press **Alt+Shift+L** on YouTube
 - Debug report for bug reports (enable in the settings panel)
 
 ## Install
