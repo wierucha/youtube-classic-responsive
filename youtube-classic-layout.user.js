@@ -3,7 +3,7 @@
 // @namespace    youtube-classic-layout
 // @author       wierucha
 // @license      MIT
-// @version      2.1
+// @version      2.1.2
 // @description  Classic YouTube watch page (comments under the video, compact recommendations on the right) that scales with the window, with spoiler-safe comments, player size presets and clutter switches.
 // @match        https://www.youtube.com/*
 // @run-at       document-start
@@ -14,7 +14,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '2.1';
+    const VERSION = '2.1.2';
 
     // ==========================================
     // SETTINGS
@@ -81,7 +81,7 @@
 
         // Keep the comments folded behind a "Show comments" bar until you
         // click it, so they can't spoil the video.
-        spoilerSafeComments: true,
+        spoilerSafeComments: false,
 
         // Sort comments by "Newest first" instead of "Top comments".
         commentsNewestFirst: false,
@@ -370,7 +370,8 @@
             display: none;
         }
 
-        html[ytcl-comments-gated] ${WATCH} ytd-comments#comments {
+        html[ytcl-comments-gated] ${WATCH} ytd-comments#comments,
+        html[ytcl-comments-gated] #ytcl-more-comments {
             display: none !important;
         }
 
@@ -782,45 +783,58 @@
     // ==========================================
     // The continuation item that would load more on scrolling is hidden by
     // the CSS; the button un-hides it, and YouTube then loads the next part.
+    // The buttons sit right after YouTube's lists, never inside them:
+    // YouTube redraws its lists and would remove a button placed there.
 
     const LOAD_MORE = [
-        ['loadMoreComments', MORE_COMMENTS, 'Load more comments'],
-        ['loadMoreRelated', MORE_RELATED, 'Load more videos']
+        {
+            key: 'loadMoreComments',
+            hidden: MORE_COMMENTS,
+            anchor: `${WATCH} ytd-comments#comments`,
+            id: 'ytcl-more-comments',
+            label: 'Load more comments'
+        },
+        {
+            key: 'loadMoreRelated',
+            hidden: MORE_RELATED,
+            anchor: `${WATCH} #related`,
+            id: 'ytcl-more-related',
+            label: 'Load more videos'
+        }
     ];
 
+    const pendingContinuations = item =>
+        [...document.querySelectorAll(`${WATCH} ${item.hidden}:not([ytcl-load])`)];
+
     function updateLoadMore() {
-        for (const button of document.querySelectorAll('.ytcl-load-more')) {
-            const target = button.ytclTarget;
-            if (
-                !target || !target.isConnected ||
-                target.hasAttribute('ytcl-load') ||
-                button.previousElementSibling !== target ||
-                !SETTINGS[button.ytclKey] || !isWatchPage()
-            ) button.remove();
-        }
+        for (const item of LOAD_MORE) {
+            let button = document.getElementById(item.id);
 
-        if (!isWatchPage()) return;
+            const active = SETTINGS[item.key] && isWatchPage() &&
+                pendingContinuations(item).length > 0;
+            const anchor = active ? document.querySelector(item.anchor) : null;
 
-        for (const [key, selector, label] of LOAD_MORE) {
-            if (!SETTINGS[key]) continue;
+            if (!anchor) {
+                if (button) button.remove();
+                continue;
+            }
 
-            for (const target of document.querySelectorAll(`${WATCH} ${selector}:not([ytcl-load])`)) {
-                const next = target.nextElementSibling;
-                if (next && next.ytclTarget === target) continue;
-
-                const button = h('button', {
+            if (!button) {
+                button = h('button', {
+                    id: item.id,
                     type: 'button',
                     className: 'ytcl-load-more',
-                    textContent: label,
+                    textContent: item.label,
                     onclick: () => {
-                        target.setAttribute('ytcl-load', '');
+                        for (const continuation of pendingContinuations(item)) {
+                            continuation.setAttribute('ytcl-load', '');
+                        }
                         button.remove();
                     }
                 });
-                button.ytclTarget = target;
-                button.ytclKey = key;
-                target.after(button);
             }
+
+            if (button.previousElementSibling !== anchor) anchor.after(button);
         }
     }
 
@@ -968,6 +982,14 @@
                         liveChat: !!document.querySelector('ytd-live-chat-frame'),
                         comments: !!document.querySelector(`${WATCH} ytd-comments#comments`),
                         sortMenu: !!document.querySelector(`${WATCH} #sort-menu`),
+                        related: {
+                            items: document.querySelectorAll(
+                                `${WATCH} #related :is(yt-lockup-view-model, ytd-compact-video-renderer)`).length,
+                            continuations: document.querySelectorAll(
+                                `${WATCH} #related ytd-continuation-item-renderer`).length,
+                            waitingForButton: pendingContinuations(LOAD_MORE[1]).length,
+                            button: !!document.getElementById('ytcl-more-related')
+                        },
                         sideRail: !!document.querySelector('.ytSideRailViewModelHost, yt-side-rail-view-model')
                     } : null,
                     flagsStillOn: Object.keys(flags).filter(key =>
