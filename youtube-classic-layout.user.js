@@ -3,7 +3,7 @@
 // @namespace    youtube-classic-layout
 // @author       wierucha
 // @license      MIT
-// @version      2.1.3
+// @version      2.2
 // @description  Classic YouTube watch page (comments under the video, compact recommendations on the right) that scales with the window, with spoiler-safe comments, player size presets and clutter switches.
 // @match        https://www.youtube.com/*
 // @run-at       document-start
@@ -14,7 +14,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '2.1.3';
+    const VERSION = '2.2';
 
     // ==========================================
     // SETTINGS
@@ -73,6 +73,10 @@
 
         // Open every video in theater mode.
         alwaysTheater: false,
+
+        // Skip YouTube's "Video paused. Continue watching?" prompt during
+        // long sessions, and resume the video if it shows up anyway.
+        autoContinueWatching: true,
 
         // Switch off ambient ("cinematics") mode. Needs a page reload.
         disableCinematics: true,
@@ -873,6 +877,67 @@
     }
 
     // ==========================================
+    // "CONTINUE WATCHING?" BYPASS
+    // ==========================================
+    // 1. YouTube asks when its last-activity time (_lact) is old, so keep it
+    //    fresh. Works when the script runs in the page itself.
+    // 2. If the prompt shows anyway, confirm it and resume the video, but
+    //    only when there was no click or key press in the last 10 seconds:
+    //    the prompt only comes after long inactivity, while other YouTube
+    //    confirm dialogs ("Remove from playlist?" etc.) follow a click.
+
+    const NO_INPUT_FOR = 10000;
+    let lastInput = 0;
+
+    for (const type of ['mousedown', 'keydown', 'touchstart', 'wheel']) {
+        window.addEventListener(type, () => { lastInput = Date.now(); }, { capture: true, passive: true });
+    }
+
+    setInterval(() => {
+        if (!SETTINGS.autoContinueWatching) return;
+        try {
+            if (typeof window._lact === 'number') window._lact = Date.now();
+        } catch (_) { /* ignore */ }
+    }, 60000);
+
+    function continueWatching() {
+        if (!SETTINGS.autoContinueWatching || !isWatchPage()) return;
+        if (Date.now() - lastInput < NO_INPUT_FOR) return;
+
+        for (const dialog of document.querySelectorAll('ytd-popup-container yt-confirm-dialog-renderer')) {
+            const shell = dialog.closest('tp-yt-paper-dialog') || dialog;
+            if (shell.hidden || shell.getAttribute('aria-hidden') === 'true') continue;
+            if (getComputedStyle(shell).display === 'none' || !dialog.getClientRects().length) continue;
+
+            // Most specific first: a selector list would return the outer
+            // #confirm-button wrapper, which comes first on the page.
+            const confirm =
+                dialog.querySelector('#confirm-button button') ||
+                dialog.querySelector('#confirm-button tp-yt-paper-button') ||
+                dialog.querySelector('#confirm-button');
+            if (!confirm) continue;
+
+            confirm.click();
+
+            const video = document.querySelector('#movie_player video');
+            if (video && video.paused) {
+                const played = video.play();
+                if (played && played.catch) played.catch(() => { /* ignore */ });
+            }
+
+            if (SETTINGS.debug) console.info('[YT Classic] "Continue watching?" confirmed.');
+        }
+    }
+
+    // YouTube reuses the same dialog and only un-hides it, which adds no
+    // new elements, so also check when the video pauses and every 2 s.
+    document.addEventListener('pause', () => {
+        setTimeout(continueWatching, 300);
+        setTimeout(continueWatching, 1500);
+    }, true);
+    setInterval(continueWatching, 2000);
+
+    // ==========================================
     // SETTINGS BUTTON (top bar)
     // ==========================================
 
@@ -922,6 +987,7 @@
         updateCommentsGate();
         updateLoadMore();
         sortCommentsNewest();
+        continueWatching();
     }
 
     function scheduleRefresh() {
@@ -1040,6 +1106,7 @@
         ]],
         ['checkbox', 'cropPlayer', 'Crop video to fill the player'],
         ['checkbox', 'alwaysTheater', 'Always theater mode'],
+        ['checkbox', 'autoContinueWatching', 'Skip "Continue watching?" pauses'],
         ['checkbox', 'disableCinematics', 'Turn off ambient mode (reload)'],
 
         ['section', 'Comments'],

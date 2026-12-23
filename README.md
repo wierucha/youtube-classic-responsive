@@ -14,6 +14,7 @@ A userscript that brings back the classic YouTube watch page and makes it scale 
 - Comments sorted by "Newest first", optional
 - "Load more" buttons instead of endless scrolling for comments and recommendations
 - Always theater mode, optional
+- Skips YouTube's "Video paused. Continue watching?" prompt during long sessions
 - Hide Shorts in the recommendations, end-screen cards, merch shelves, AI summaries and Premium upsells
 - Falls back to YouTube's single column on narrow windows
 - Settings panel with live preview: the gear button in YouTube's top bar, or **Alt+Shift+L**
