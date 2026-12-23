@@ -3,7 +3,7 @@
 // @namespace    youtube-classic-layout
 // @author       wierucha
 // @license      MIT
-// @version      2.2
+// @version      2.2.0
 // @description  Classic YouTube watch page (comments under the video, compact recommendations on the right) that scales with the window, with spoiler-safe comments, player size presets and clutter switches.
 // @match        https://www.youtube.com/*
 // @run-at       document-start
@@ -14,7 +14,7 @@
 (() => {
     'use strict';
 
-    const VERSION = '2.2';
+    const VERSION = '2.2.0';
 
     // ==========================================
     // SETTINGS
